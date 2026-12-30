@@ -15,14 +15,6 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 - [Mint-Y](https://github.com/linuxmint/Mint-Y-Icons) by Linux Mint. Category icons and some application icons originate from [Moka](https://github.com/moka-project/moka-icon-theme); device icons from [Paper](https://github.com/snwh/paper-icon-theme); mimetype icons from [Elementary](https://github.com/elementary/icons); places, action, and panel icons from [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme).
 - [Palette](https://github.com/mjkim0727/Palette-icon-theme) for most application icons.
 
-## Desktop layout
-
-GNOME loads icon themes through the FreeDesktop layout: a theme directory with a valid `index.theme` file, context folders such as `apps`, `places`, `mimetypes`, `devices`, `actions`, `status`, and `categories`, and an `Inherits` fallback chain. Installed Mint-Z, Mint-Z-Aqua, and Mint-Z-Cyan follow that layout, so they work on GNOME. The same structure is what KDE Plasma expects.
-
-OpenDesktop asks icon themes for a valid `.theme` file and completeness for desktop use under GNOME or KDE Plasma. Mint-Z ships `index.theme` and the Mint-Y contexts needed for a full desktop theme. Missing artwork still falls back through `Inherits`.
-
-In this repository, `Mint-Z-Aqua` and `Mint-Z-Cyan` are folder overlays. `install.sh` and the OpenDesktop archive assemble complete standalone themes from those overlays.
-
 ## Installation
 
 ```
