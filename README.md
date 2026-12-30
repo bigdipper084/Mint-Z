@@ -1,6 +1,6 @@
 # Mint-Z Icon Theme
 
-Mint-Z is based on [Mint-Y](https://github.com/linuxmint/Mint-Y-Icons). Most application icons come from [Palette](https://github.com/mjkim0727/Palette-icon-theme), with some from Moka. The category icons are still from Moka.
+Mint-Z is based on [Mint-Y](https://github.com/linuxmint/Mint-Y-Icons). Most application icons come from [Palette](https://github.com/mjkim0727/Palette-icon-theme), with some from Moka. The category icons come from Palette.
 
 The goal is to introduce more modern application icons while remaining visually coherent.
 
@@ -12,8 +12,8 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 
 ## Credits
 
-- [Mint-Y](https://github.com/linuxmint/Mint-Y-Icons) by Linux Mint. Category icons and some application icons originate from [Moka](https://github.com/moka-project/moka-icon-theme); device icons from [Paper](https://github.com/snwh/paper-icon-theme); mimetype icons from [Elementary](https://github.com/elementary/icons); places, action, and panel icons from [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme).
-- [Palette](https://github.com/mjkim0727/Palette-icon-theme) for most application icons.
+- [Mint-Y](https://github.com/linuxmint/Mint-Y-Icons) by Linux Mint. Some application icons originate from [Moka](https://github.com/moka-project/moka-icon-theme); device icons from [Paper](https://github.com/snwh/paper-icon-theme); mimetype icons from [Elementary](https://github.com/elementary/icons); places, action, and panel icons from [Papirus](https://github.com/PapirusDevelopmentTeam/papirus-icon-theme).
+- [Palette](https://github.com/mjkim0727/Palette-icon-theme) for most application icons and the category icons.
 
 ## Installation
 
