@@ -26,6 +26,7 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 | `-a` | Install all colour versions |
 | `-d DIR` | Specify the theme destination directory (**Default:** `$HOME/.local/share/icons`, or `/usr/share/icons` when run as root) |
 | `-n NAME` | Specify the theme name (**Default:** `Mint-Z`) |
+| `-m` | Inherit Mint-Y and install only Mint-Z artwork |
 | `-r`, `-u` | Remove/uninstall icon themes (default: all installed variants) |
 | `-h` | Show this help |
 
@@ -37,12 +38,15 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 
 By default, only the **standard** variant is installed. Colour variants are complete themes: the installer copies the standard Mint-Z icons and replaces the folder icons, so Aqua and Cyan work without installing Mint-Z as well.
 
+The default install also copies the Mint-Y icons that Mint-Z does not replace, so the theme can stand alone. On Linux Mint, `./install.sh -m` installs only the Mint-Z artwork and inherits Mint-Y for everything else.
+
 Examples:
 
 ```
 ./install.sh
 ./install.sh aqua cyan
 ./install.sh -a
+./install.sh -m -a
 ./install.sh -d ~/.icons -n Mint-Z
 ./install.sh -u
 ```

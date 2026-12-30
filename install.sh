@@ -13,6 +13,7 @@ readonly SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 readonly THEME_SRC="${SRC_DIR}/src/Mint-Z"
 
 readonly COLOR_VARIANTS=("standard" "aqua" "cyan")
+INHERIT_MINT_Y="false"
 
 export c_default="\033[0m"
 export c_cyan="\033[1;36m"
@@ -37,6 +38,7 @@ OPTIONS:
   -a            Install all colour folder versions
   -d DIR        Specify theme destination directory (Default: ${DEST_DIR})
   -n NAME       Specify theme name (Default: Mint-Z)
+  -m            Inherit Mint-Y and install only Mint-Z artwork
   -r, -u        Remove/uninstall icon themes (Default: all)
   -h            Show this help
 
@@ -46,6 +48,8 @@ COLOR VARIANTS:
   cyan          Cyan colour folder version
 
 By default, only the standard one is selected.
+The default install copies Mint-Y icons into the theme so it can stand alone.
+Use -m on Linux Mint, where Mint-Y is already installed.
 
 TODO: Support arbitrary folder colours.
 EOF
@@ -145,6 +149,10 @@ install_theme() {
   fi
 
   rewrite_index "${theme_dir}" "${theme_name}" "${color}"
+  if [[ "${INHERIT_MINT_Y}" == "true" ]]; then
+    prompt -i "Keeping Mint-Z artwork only; missing icons will inherit Mint-Y."
+    strip_mint_y_copies "${theme_dir}" "${color}"
+  fi
   update_cache "${theme_dir}"
 }
 
@@ -162,6 +170,84 @@ uninstall_theme() {
   fi
 }
 
+find_icon_theme() {
+  local name="$1"
+  local candidate
+  for candidate in \
+    "${DEST_DIR}/${name}" \
+    "${HOME}/.local/share/icons/${name}" \
+    "${HOME}/.icons/${name}" \
+    "/usr/share/icons/${name}"
+  do
+    if [[ -d "${candidate}" ]]; then
+      echo "${candidate}"
+      return 0
+    fi
+  done
+  return 1
+}
+
+strip_mint_y_copies() {
+  local theme_dir="$1"
+  local color="$2"
+  local mint_y
+  local mint_y_places
+  local mint_y_variant
+
+  mint_y="$(find_icon_theme Mint-Y)" || {
+    prompt -e "Mint-Y is required for -m"
+    exit 1
+  }
+
+  mint_y_places="${mint_y}"
+  if [[ "${color}" != "standard" ]]; then
+    mint_y_variant="Mint-Y-${color^}"
+    if mint_y_places="$(find_icon_theme "${mint_y_variant}")"; then
+      :
+    else
+      prompt -w "${mint_y_variant} not found; comparing folder icons with Mint-Y"
+      mint_y_places="${mint_y}"
+    fi
+  fi
+
+  python3 - "${theme_dir}" "${mint_y}" "${mint_y_places}" <<'PY'
+import filecmp
+import os
+import sys
+from pathlib import Path
+
+theme = Path(sys.argv[1])
+mint_y = Path(sys.argv[2])
+mint_y_places = Path(sys.argv[3])
+KEEP = {"index.theme", "icon-theme.cache"}
+
+def same(path: Path, other: Path) -> bool:
+    if not (other.exists() or other.is_symlink()):
+        return False
+    if path.is_symlink() or other.is_symlink():
+        return path.is_symlink() and other.is_symlink() and os.readlink(path) == os.readlink(other)
+    if path.is_file() and other.is_file():
+        return filecmp.cmp(path, other, shallow=False)
+    return False
+
+for dirpath, dirnames, filenames in os.walk(theme, topdown=False):
+    for name in filenames:
+        path = Path(dirpath) / name
+        rel = path.relative_to(theme)
+        if rel.as_posix() in KEEP:
+            continue
+        base = mint_y_places if rel.parts and rel.parts[0] == "places" else mint_y
+        if same(path, base / rel):
+            path.unlink()
+    current = Path(dirpath)
+    if current != theme:
+        try:
+            current.rmdir()
+        except OSError:
+            pass
+PY
+}
+
 colors=()
 uninstall="false"
 
@@ -174,6 +260,8 @@ while [[ $# -gt 0 ]]; do
   elif [[ "$1" == "-n" ]]; then
     NAME="$2"
     shift
+  elif [[ "$1" == "-m" ]]; then
+    INHERIT_MINT_Y="true"
   elif [[ "$1" == "-u" || "$1" == "-r" ]]; then
     uninstall="true"
   elif [[ "$1" == "-h" ]]; then
