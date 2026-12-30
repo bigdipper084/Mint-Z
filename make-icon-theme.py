@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Generate a Mint-Z colour icon theme from a darker folder colour.
+
+The given --color is treated as the back-folder / darker folder colour, matching
+Mint-Y colour variants. Front faces are derived from that shade. Saturation is
+boosted so the result sits with existing Mint-Z folders, which are more
+saturated than Mint-Y.
+
+Example:
+    ./make-icon-theme.py --color '#000000' --name 'Mint-Z-Black'
+"""
+
+from __future__ import annotations
+
+import argparse
+import colorsys
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SOURCE_THEME = SCRIPT_DIR / "src" / "Mint-Z" / "Mint-Z"
+if not (SOURCE_THEME / "places").is_dir():
+    SOURCE_THEME = SCRIPT_DIR
+INSTALL_ROOT = Path.home() / ".local/share/icons"
+
+# Mint-Z 48px folder.png reference shades.
+SRC_FRONT = (64, 166, 92)
+SRC_BACK = (24, 128, 52)
+
+# Mint-Z folders are more saturated than Mint-Y. Boost the supplied darker colour.
+SAT_BOOST = 1.18
+
+# Front/back relationship measured from Mint-Z green folders.
+FRONT_SAT_RATIO = 0.92
+FRONT_VAL_RATIO = 1.28
+
+SKIP_FILES = {
+    "user-trash.png",
+    "user-trash-full.png",
+    "network-workgroup.png",
+}
+
+PLACE_SIZES = [
+    "16",
+    "16@2x",
+    "22",
+    "22@2x",
+    "24",
+    "24@2x",
+    "32",
+    "32@2x",
+    "48",
+    "48@2x",
+    "64",
+    "64@2x",
+    "96",
+    "96@2x",
+    "128",
+    "128@2x",
+]
+
+
+def parse_hex(value: str) -> tuple[int, int, int]:
+    text = value.strip()
+    if text.startswith("#"):
+        text = text[1:]
+    if not re.fullmatch(r"[0-9A-Fa-f]{6}", text):
+        raise argparse.ArgumentTypeError(f"expected a hex colour like '#000000', got {value!r}")
+    return tuple(int(text[i : i + 2], 16) for i in (0, 2, 4))
+
+
+def rgb_to_hsv(rgb: tuple[int, int, int]) -> tuple[float, float, float]:
+    r, g, b = (c / 255.0 for c in rgb)
+    return colorsys.rgb_to_hsv(r, g, b)
+
+
+def hsv_to_rgb(h: float, s: float, v: float) -> tuple[int, int, int]:
+    r, g, b = colorsys.hsv_to_rgb(h % 1.0, max(0.0, min(1.0, s)), max(0.0, min(1.0, v)))
+    return tuple(int(round(c * 255.0)) for c in (r, g, b))
+
+
+def clamp_byte(value: float) -> int:
+    return max(0, min(255, int(round(value))))
+
+
+def boost_saturation(rgb: tuple[int, int, int], amount: float = SAT_BOOST) -> tuple[int, int, int]:
+    h, s, v = rgb_to_hsv(rgb)
+    if s < 0.04:
+        return rgb
+    return hsv_to_rgb(h, min(1.0, s * amount), v)
+
+
+def derive_front(back: tuple[int, int, int]) -> tuple[int, int, int]:
+    h, s, v = rgb_to_hsv(back)
+    if s < 0.04:
+        # Near-grey / black: lift value so the front face stays visible.
+        return hsv_to_rgb(h, s, min(1.0, max(v + 0.18, 0.18)))
+    # Keep already-vivid colours fully saturated; Mint-Y cyan is already at 100%.
+    front_s = min(1.0, s if s >= 0.95 else s * FRONT_SAT_RATIO)
+    return hsv_to_rgb(h, front_s, min(1.0, max(v * FRONT_VAL_RATIO, v + 0.04)))
+
+
+def is_yellow_emblem(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> np.ndarray:
+    return (h >= 0.12) & (h <= 0.20) & (s >= 0.40) & (v >= 0.45)
+
+
+def rgb_array_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    arr = rgb.astype(np.float32) / 255.0
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    maxc = np.max(arr, axis=-1)
+    minc = np.min(arr, axis=-1)
+    delta = maxc - minc
+    v = maxc
+    s = np.divide(delta, maxc, out=np.zeros_like(maxc), where=maxc > 1e-6)
+    h = np.zeros_like(maxc)
+    mask = delta > 1e-6
+    rc = np.divide(maxc - r, delta, out=np.zeros_like(delta), where=mask)
+    gc = np.divide(maxc - g, delta, out=np.zeros_like(delta), where=mask)
+    bc = np.divide(maxc - b, delta, out=np.zeros_like(delta), where=mask)
+    h = np.where(mask & (r == maxc), bc - gc, h)
+    h = np.where(mask & (g == maxc), 2.0 + rc - bc, h)
+    h = np.where(mask & (b == maxc), 4.0 + gc - rc, h)
+    h = (h / 6.0) % 1.0
+    return h, s, v
+
+
+def hsv_array_to_rgb(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> np.ndarray:
+    h = np.mod(h, 1.0)
+    s = np.clip(s, 0.0, 1.0)
+    v = np.clip(v, 0.0, 1.0)
+    i = np.floor(h * 6.0).astype(np.int32)
+    f = h * 6.0 - i
+    p = v * (1.0 - s)
+    q = v * (1.0 - f * s)
+    t = v * (1.0 - (1.0 - f) * s)
+    i = i % 6
+    rgb = np.zeros(h.shape + (3,), dtype=np.float32)
+    choices = [
+        (v, t, p),
+        (q, v, p),
+        (p, v, t),
+        (p, q, v),
+        (t, p, v),
+        (v, p, q),
+    ]
+    for idx, (rr, gg, bb) in enumerate(choices):
+        sel = i == idx
+        rgb[..., 0] = np.where(sel, rr, rgb[..., 0])
+        rgb[..., 1] = np.where(sel, gg, rgb[..., 1])
+        rgb[..., 2] = np.where(sel, bb, rgb[..., 2])
+    return np.clip(np.rint(rgb * 255.0), 0, 255).astype(np.uint8)
+
+
+def recolor_image(
+    image: Image.Image,
+    src_front: tuple[int, int, int],
+    src_back: tuple[int, int, int],
+    dst_front: tuple[int, int, int],
+    dst_back: tuple[int, int, int],
+) -> Image.Image:
+    rgba = np.array(image.convert("RGBA"))
+    rgb = rgba[..., :3]
+    alpha = rgba[..., 3]
+    h, s, v = rgb_array_to_hsv(rgb)
+
+    paint = (alpha >= 8) & (s >= 0.10) & (h >= 0.18) & (h <= 0.47) & ~is_yellow_emblem(h, s, v)
+
+    fh, fs, fv = rgb_to_hsv(src_front)
+    bh, bs, bv = rgb_to_hsv(src_back)
+    dfh, dfs, dfv = rgb_to_hsv(dst_front)
+    dbh, dbs, dbv = rgb_to_hsv(dst_back)
+
+    span = max(1e-6, fv - bv)
+    t = np.clip((v - bv) / span, 0.0, 1.0)
+    src_s = bs + (fs - bs) * t
+    src_v = bv + (fv - bv) * t
+    dst_h = dbh + (dfh - dbh) * t
+    dst_s = dbs + (dfs - dbs) * t
+    dst_v = dbv + (dfv - dbv) * t
+
+    # Keep the target hue. Olive emblems sit far from folder green, so adding a
+    # hue delta wraps orange into purple.
+    new_h = dst_h
+    new_s = np.where(src_s > 0.04, s * (dst_s / np.maximum(src_s, 1e-6)), dst_s)
+    new_v = np.where(src_v > 0.04, v * (dst_v / np.maximum(src_v, 1e-6)), dst_v)
+    if dfs > 0.04 or dbs > 0.04:
+        new_s = np.clip(new_s, 0.0, 1.0)
+    else:
+        new_s = np.zeros_like(new_s)
+
+    mapped = hsv_array_to_rgb(new_h, new_s, new_v)
+    out = rgba.copy()
+    out[..., :3] = np.where(paint[..., None], mapped, rgb)
+    return Image.fromarray(out, "RGBA")
+
+
+def sample_face_colours(folder_png: Path) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
+    image = Image.open(folder_png).convert("RGBA")
+    counts: dict[tuple[int, int, int], int] = {}
+    for r, g, b, a in image.getdata():
+        if a < 200:
+            continue
+        h, s, v = rgb_to_hsv((r, g, b))
+        if s < 0.10 or h < 0.18 or h > 0.47 or (0.12 <= h <= 0.20 and s >= 0.40 and v >= 0.45):
+            continue
+        counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
+    if not counts:
+        return SRC_FRONT, SRC_BACK
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
+    front = ranked[0][0]
+    back = ranked[1][0] if len(ranked) > 1 else SRC_BACK
+    # The darker of the two dominant paints is the back face.
+    if rgb_to_hsv(front)[2] < rgb_to_hsv(back)[2]:
+        front, back = back, front
+    return front, back
+
+
+def mint_y_parent(name: str) -> str | None:
+    if not name.startswith("Mint-Z-"):
+        return None
+    candidate = "Mint-Y-" + name[len("Mint-Z-") :]
+    for root in (Path("/usr/share/icons"), INSTALL_ROOT, Path.home() / ".icons"):
+        if (root / candidate / "index.theme").is_file():
+            return candidate
+    return None
+
+
+def write_index_theme(dest: Path, name: str) -> None:
+    inherits = ["Mint-Z"]
+    parent = mint_y_parent(name)
+    if parent:
+        inherits.append(parent)
+    inherits.extend(["Mint-Y", "Adwaita", "gnome", "hicolor"])
+    # Keep unique order.
+    seen = []
+    for item in inherits:
+        if item not in seen:
+            seen.append(item)
+
+    directories = []
+    for size in PLACE_SIZES:
+        directories.append(f"places/{size}")
+
+    lines = [
+        "[Icon Theme]",
+        f"Name={name}",
+        f"Inherits={','.join(seen)}",
+        "Comment=Icon theme built for Linux Mint. Uses elements of Vibrancy and Moka.",
+        "",
+        "Directories=" + ",".join(directories),
+        "",
+    ]
+    for size in PLACE_SIZES:
+        scale = 1
+        base = size
+        if size.endswith("@2x"):
+            scale = 2
+            base = size[:-3]
+        lines.extend(
+            [
+                f"[places/{size}]",
+                f"Size={base}",
+                *(["Scale=2"] if scale == 2 else []),
+                "Context=Places",
+                "Type=Fixed",
+                "",
+            ]
+        )
+    dest.write_text("\n".join(lines), encoding="utf-8")
+
+
+def copy_places(src_places: Path, dst_places: Path) -> None:
+    if dst_places.exists():
+        shutil.rmtree(dst_places)
+    shutil.copytree(src_places, dst_places, symlinks=True)
+
+
+def recolor_places(
+    places_dir: Path,
+    src_front: tuple[int, int, int],
+    src_back: tuple[int, int, int],
+    dst_front: tuple[int, int, int],
+    dst_back: tuple[int, int, int],
+) -> int:
+    changed = 0
+    for size in PLACE_SIZES:
+        size_dir = places_dir / size
+        if not size_dir.is_dir():
+            continue
+        for path in sorted(size_dir.iterdir()):
+            if path.is_symlink() or not path.is_file():
+                continue
+            if path.suffix.lower() != ".png":
+                continue
+            if path.name in SKIP_FILES:
+                continue
+            image = Image.open(path)
+            # Skip yellow bookmark/favourite folders; they are not green in Mint-Z.
+            opaque = [px for px in image.convert("RGBA").getdata() if px[3] > 200]
+            if opaque:
+                yellow = 0
+                green = 0
+                for r, g, b, a in opaque:
+                    h, s, v = rgb_to_hsv((r, g, b))
+                    if 0.12 <= h <= 0.20 and s >= 0.40 and v >= 0.45:
+                        yellow += 1
+                    elif s >= 0.10 and 0.18 <= h <= 0.47:
+                        green += 1
+                if yellow > green:
+                    continue
+            recoloured = recolor_image(image, src_front, src_back, dst_front, dst_back)
+            recoloured.save(path)
+            changed += 1
+    return changed
+
+
+def update_icon_cache(theme_dir: Path) -> None:
+    cache = theme_dir / "icon-theme.cache"
+    if cache.exists():
+        cache.unlink()
+    tool = shutil.which("gtk-update-icon-cache")
+    if tool:
+        subprocess.run([tool, "-f", "-t", str(theme_dir)], check=False)
+
+
+def build_theme(color: tuple[int, int, int], name: str, output: Path | None = None) -> Path:
+    src_places = SOURCE_THEME / "places"
+    if not src_places.is_dir():
+        raise SystemExit(f"Mint-Z places directory not found: {src_places}")
+
+    dest = output if output is not None else INSTALL_ROOT / name
+    dest.mkdir(parents=True, exist_ok=True)
+
+    src_front, src_back = sample_face_colours(src_places / "48" / "folder.png")
+    dst_back = boost_saturation(color)
+    dst_front = derive_front(dst_back)
+
+    copy_places(src_places, dest / "places")
+    changed = recolor_places(dest / "places", src_front, src_back, dst_front, dst_back)
+    write_index_theme(dest / "index.theme", name)
+    update_icon_cache(dest)
+
+    print(f"Wrote {dest}")
+    print(f"  back  #{dst_back[0]:02x}{dst_back[1]:02x}{dst_back[2]:02x}")
+    print(f"  front #{dst_front[0]:02x}{dst_front[1]:02x}{dst_front[2]:02x}")
+    print(f"  recoloured {changed} place icons")
+    return dest
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Generate a Mint-Z colour icon theme. --color is the darker back-folder colour."
+    )
+    parser.add_argument("--color", required=True, type=parse_hex, help="Darker/back-folder colour as hex, e.g. '#000000'")
+    parser.add_argument("--name", required=True, help="Theme name, e.g. 'Mint-Z-Black'")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Optional output directory. Defaults to ~/.local/share/icons/<name>",
+    )
+    args = parser.parse_args(argv)
+    if "/" in args.name or args.name in {".", ".."}:
+        parser.error("--name must be a theme directory name, not a path")
+    build_theme(args.color, args.name, args.output)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

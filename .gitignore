@@ -1,0 +1,5 @@
+icon-theme.cache
+**/icon-theme.cache
+__pycache__/
+*.pyc
+icon-replacement.sh
