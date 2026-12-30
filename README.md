@@ -35,7 +35,7 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 | `aqua` | Aqua folder version |
 | `cyan` | Cyan folder version |
 
-By default, only the **standard** variant is installed. Colour variants inherit the standard `Mint-Z` theme, so the installer copies the base theme when a colour variant is requested.
+By default, only the **standard** variant is installed. Colour variants are complete themes: the installer copies the standard Mint-Z icons and replaces the folder icons, so Aqua and Cyan work without installing Mint-Z as well.
 
 Examples:
 
@@ -58,7 +58,9 @@ Root privileges are only needed to install system-wide.
 Rendered themes live under `src/Mint-Z/`:
 
 - `Mint-Z` — standard theme
-- `Mint-Z-Aqua` — aqua folders
-- `Mint-Z-Cyan` — cyan folders
+- `Mint-Z-Aqua` — aqua folder overlays
+- `Mint-Z-Cyan` — cyan folder overlays
+
+`install.sh` turns those overlays into complete standalone themes.
 
 `make-icon-theme.py` can generate extra colour variants from the standard places icons.

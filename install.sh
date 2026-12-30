@@ -87,7 +87,7 @@ rewrite_index() {
     inherits="Mint-Y,Adwaita,gnome,hicolor"
   else
     local mint_y_variant="Mint-Y-${color^}"
-    inherits="${NAME},${mint_y_variant},Mint-Y,Adwaita,gnome,hicolor"
+    inherits="${mint_y_variant},Mint-Y,Adwaita,gnome,hicolor"
   fi
   sed -i "s/^Inherits=.*/Inherits=${inherits}/" "${index}"
 }
@@ -100,7 +100,7 @@ update_cache() {
   fi
 }
 
-copy_theme() {
+copy_tree() {
   local src="$1"
   local dest="$2"
 
@@ -123,21 +123,27 @@ install_theme() {
   local theme_name
   local theme_dir
   local src
+  local base_src="${THEME_SRC}/Mint-Z"
 
   theme_name="$(theme_name_for "${color}")"
   theme_dir="${DEST_DIR}/${theme_name}"
   src="$(source_dir_for "${color}")"
 
-  if [[ "${color}" != "standard" ]]; then
-    local base_dir="${DEST_DIR}/${NAME}"
-    if [[ ! -f "${base_dir}/index.theme" ]]; then
-      prompt -i "Installing base theme '${NAME}' for '${theme_name}'..."
-      install_theme "standard"
+  prompt -i "Installing '${theme_name}'..."
+
+  if [[ "${color}" == "standard" ]]; then
+    copy_tree "${src}" "${theme_dir}"
+  else
+    # Build a complete theme so colour variants work without Mint-Z installed.
+    copy_tree "${base_src}" "${theme_dir}"
+    if [[ ! -d "${src}/places" ]]; then
+      prompt -e "Missing places directory in ${src}"
+      exit 1
     fi
+    rm -rf "${theme_dir}/places"
+    cp -a "${src}/places" "${theme_dir}/places"
   fi
 
-  prompt -i "Installing '${theme_name}'..."
-  copy_theme "${src}" "${theme_dir}"
   rewrite_index "${theme_dir}" "${theme_name}" "${color}"
   update_cache "${theme_dir}"
 }
