@@ -18,12 +18,12 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 ## Installation
 
 ```
-./install.sh [OPTIONS] [COLOR VARIANTS]
+./install.sh [OPTIONS]
 ```
 
 | OPTIONS | |
 |:--------|:--|
-| `-a` | Install all colour versions |
+| `-c COLOR` | Install a colour variant: `default`, `all`, or a colour name |
 | `-d DIR` | Specify the theme destination directory (**Default:** `$HOME/.local/share/icons`, or `/usr/share/icons` when run as root) |
 | `-n NAME` | Specify the theme name (**Default:** `Mint-Z`) |
 | `-m` | Inherit Mint-Y and install only Mint-Z artwork |
@@ -32,11 +32,22 @@ Mint-Y-derived artwork originated under [CC BY-SA 4.0](https://creativecommons.o
 
 | COLOR VARIANTS | |
 |:---------------|:--|
-| `standard` | Standard green folder version |
+| `default` | Standard green folder version |
 | `aqua` | Aqua folder version |
+| `blue` | Blue folder version |
 | `cyan` | Cyan folder version |
+| `grey` | Grey folder version |
+| `navy` | Navy folder version |
+| `orange` | Orange folder version |
+| `pink` | Pink folder version |
+| `purple` | Purple folder version |
+| `red` | Red folder version |
+| `sand` | Sand folder version |
+| `teal` | Teal folder version |
+| `yaru` | Yaru folder version |
+| `all` | Every colour variant, including default |
 
-By default, only the **standard** variant is installed. Colour variants are complete themes: the installer copies the standard Mint-Z icons and replaces the folder icons, so Aqua and Cyan work without installing Mint-Z as well.
+By default, only the **default** variant is installed. Colour variants are complete themes: the installer copies the standard Mint-Z icons and replaces the folder icons, so the colour variants work without installing Mint-Z as well.
 
 The default install also copies the Mint-Y icons that Mint-Z does not replace, so the theme can stand alone. On Linux Mint, `./install.sh -m` installs only the Mint-Z artwork and inherits Mint-Y for everything else.
 
@@ -44,9 +55,10 @@ Examples:
 
 ```
 ./install.sh
-./install.sh aqua cyan
-./install.sh -a
-./install.sh -m -a
+./install.sh -c teal
+./install.sh -c default
+./install.sh -c all
+./install.sh -m -c all
 ./install.sh -d ~/.icons -n Mint-Z
 ./install.sh -u
 ```
@@ -62,9 +74,14 @@ Root privileges are only needed to install system-wide.
 Rendered themes live under `src/Mint-Z/`:
 
 - `Mint-Z` — standard theme
-- `Mint-Z-Aqua` — aqua folder overlays
-- `Mint-Z-Cyan` — cyan folder overlays
+- `Mint-Z-Aqua`, `Mint-Z-Blue`, `Mint-Z-Cyan`, `Mint-Z-Grey`, `Mint-Z-Navy`, `Mint-Z-Orange`, `Mint-Z-Pink`, `Mint-Z-Purple`, `Mint-Z-Red`, `Mint-Z-Sand`, `Mint-Z-Teal`, `Mint-Z-Yaru` — places-only folder colour overlays
 
-`install.sh` turns those overlays into complete standalone themes.
+`install.sh` turns those overlays into complete themes.
 
-`make-icon-theme.py` can generate extra colour variants from the standard places icons.
+`make-icon-theme.py` can generate extra colour variants from the standard places icons. Use `--front` and `--back` when the two folder faces need different colours, and `--paper` / `--emblem` for the interior sheet and engraved glyph:
+
+```
+./make-icon-theme.py --front '#b8d8eb' --back '#004988' --paper '#f4f4f4' --emblem '#081f2d' --name 'Mint-Z-Navy'
+./make-icon-theme.py --front '#676767' --back '#973552' --paper '#ff7446' --emblem '#e4e4e4' --name 'Mint-Z-Yaru'
+./make-icon-theme.py --color '#000000' --name 'Mint-Z-Black'
+```

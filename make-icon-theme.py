@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Generate a Mint-Z colour icon theme from a darker folder colour.
+"""Generate a Mint-Z colour icon theme from folder colours.
 
-The given --color is treated as the back-folder / darker folder colour, matching
-Mint-Y colour variants. Front faces are derived from that shade. Saturation is
-boosted so the result sits with existing Mint-Z folders, which are more
-saturated than Mint-Y.
+Pass --front and --back to set the front-folder and back-folder colours
+independently, matching Mint-Y variants such as Navy and Yaru. --paper and
+--emblem set the interior sheet and engraved glyph, matching Mint-Y's four
+colour roles. --color remains a shortcut that treats the given shade as the
+darker back-folder colour and derives the front face from it.
 
-Example:
+Examples:
     ./make-icon-theme.py --color '#000000' --name 'Mint-Z-Black'
+    ./make-icon-theme.py --front '#b8d8eb' --back '#004988' --paper '#f4f4f4' --emblem '#081f2d' --name 'Mint-Z-Navy'
 """
 
 from __future__ import annotations
@@ -32,6 +34,8 @@ INSTALL_ROOT = Path.home() / ".local/share/icons"
 # Mint-Z 48px folder.png reference shades.
 SRC_FRONT = (64, 166, 92)
 SRC_BACK = (24, 128, 52)
+SRC_PAPER = (228, 228, 228)
+SRC_EMBLEM = (47, 62, 31)
 
 # Mint-Z folders are more saturated than Mint-Y. Boost the supplied darker colour.
 SAT_BOOST = 1.18
@@ -163,61 +167,122 @@ def recolor_image(
     src_back: tuple[int, int, int],
     dst_front: tuple[int, int, int],
     dst_back: tuple[int, int, int],
+    dst_paper: tuple[int, int, int] = SRC_PAPER,
+    dst_emblem: tuple[int, int, int] = SRC_EMBLEM,
 ) -> Image.Image:
     rgba = np.array(image.convert("RGBA"))
     rgb = rgba[..., :3]
     alpha = rgba[..., 3]
     h, s, v = rgb_array_to_hsv(rgb)
+    opaque = alpha >= 8
+    paper = opaque & (s < 0.14) & (v > 0.55)
+    emblem = (
+        opaque
+        & ~paper
+        & (v < 0.50)
+        & (h >= 0.18)
+        & (h <= 0.36)
+        & (s >= 0.30)
+        & ~is_yellow_emblem(h, s, v)
+    )
+    paint = (
+        opaque
+        & (s >= 0.10)
+        & (h >= 0.18)
+        & (h <= 0.47)
+        & ~is_yellow_emblem(h, s, v)
+        & ~paper
+        & ~emblem
+    )
 
-    paint = (alpha >= 8) & (s >= 0.10) & (h >= 0.18) & (h <= 0.47) & ~is_yellow_emblem(h, s, v)
+    sampled_front, sampled_back = sample_face_colours_from_mask(rgb, paint & (alpha >= 200))
+    if sampled_front is not None:
+        src_front, src_back = sampled_front, sampled_back
 
     fh, fs, fv = rgb_to_hsv(src_front)
     bh, bs, bv = rgb_to_hsv(src_back)
     dfh, dfs, dfv = rgb_to_hsv(dst_front)
     dbh, dbs, dbv = rgb_to_hsv(dst_back)
 
-    span = max(1e-6, fv - bv)
-    t = np.clip((v - bv) / span, 0.0, 1.0)
-    src_s = bs + (fs - bs) * t
-    src_v = bv + (fv - bv) * t
-    dst_h = dbh + (dfh - dbh) * t
-    dst_s = dbs + (dfs - dbs) * t
-    dst_v = dbv + (dfv - dbv) * t
-
-    # Keep the target hue. Olive emblems sit far from folder green, so adding a
-    # hue delta wraps orange into purple.
-    new_h = dst_h
-    new_s = np.where(src_s > 0.04, s * (dst_s / np.maximum(src_s, 1e-6)), dst_s)
-    new_v = np.where(src_v > 0.04, v * (dst_v / np.maximum(src_v, 1e-6)), dst_v)
-    if dfs > 0.04 or dbs > 0.04:
-        new_s = np.clip(new_s, 0.0, 1.0)
+    if abs(fv - bv) < 0.04:
+        new_h = np.full_like(v, dfh)
+        new_s = np.zeros_like(s) if dfs < 0.04 else np.clip(s * (dfs / max(fs, 1e-6)), 0.0, 1.0)
+        new_v = np.clip(v * (dfv / max(fv, 1e-6)), 0.0, 1.0)
+        mapped = hsv_array_to_rgb(new_h, new_s, new_v)
     else:
-        new_s = np.zeros_like(new_s)
+        span = fv - bv
+        t = np.clip((v - bv) / span, 0.0, 1.0)
+        src_s = bs + (fs - bs) * t
+        src_v = bv + (fv - bv) * t
+        if dfs < 0.04 <= dbs:
+            dst_h = np.full_like(t, dbh)
+        elif dbs < 0.04 <= dfs:
+            dst_h = np.full_like(t, dfh)
+        else:
+            dst_h = dbh + (dfh - dbh) * t
+        dst_s = dbs + (dfs - dbs) * t
+        dst_v = dbv + (dfv - dbv) * t
 
-    mapped = hsv_array_to_rgb(new_h, new_s, new_v)
+        # Keep the target hue. Olive emblems sit far from folder green, so adding a
+        # hue delta wraps orange into purple.
+        new_h = dst_h
+        new_s = np.where(src_s > 0.04, s * (dst_s / np.maximum(src_s, 1e-6)), dst_s)
+        new_v = np.where(src_v > 0.04, v * (dst_v / np.maximum(src_v, 1e-6)), dst_v)
+        if dfs > 0.04 or dbs > 0.04:
+            new_s = np.clip(new_s, 0.0, 1.0)
+        else:
+            new_s = np.zeros_like(new_s)
+        mapped = hsv_array_to_rgb(new_h, new_s, new_v)
+
     out = rgba.copy()
     out[..., :3] = np.where(paint[..., None], mapped, rgb)
+
+    if paper.any():
+        src = np.maximum(np.array(SRC_PAPER, dtype=np.float32), 1.0)
+        dst = np.array(dst_paper, dtype=np.float32)
+        scale = rgb[paper].astype(np.float32) / src
+        out[..., :3][paper] = np.clip(np.rint(dst * scale), 0, 255).astype(np.uint8)
+
+    if emblem.any():
+        src_e_v = rgb_to_hsv(SRC_EMBLEM)[2]
+        span = max(fv - src_e_v, 1e-6)
+        mix = np.clip((v - src_e_v) / span, 0.0, 1.0)
+        dest_e = np.array(dst_emblem, dtype=np.float32)
+        dest_f = np.array(dst_front, dtype=np.float32)
+        blended = np.rint(dest_e * (1.0 - mix[..., None]) + dest_f * mix[..., None]).astype(np.uint8)
+        out[..., :3][emblem] = blended[emblem]
     return Image.fromarray(out, "RGBA")
+
+
+def sample_face_colours_from_mask(
+    rgb: np.ndarray, mask: np.ndarray
+) -> tuple[tuple[int, int, int] | None, tuple[int, int, int] | None]:
+    if not mask.any():
+        return None, None
+    counts: dict[tuple[int, int, int], int] = {}
+    for pixel in rgb[mask]:
+        key = (int(pixel[0]), int(pixel[1]), int(pixel[2]))
+        counts[key] = counts.get(key, 0) + 1
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
+    front = ranked[0][0]
+    back = ranked[1][0] if len(ranked) > 1 else front
+    if rgb_to_hsv(front)[2] < rgb_to_hsv(back)[2]:
+        front, back = back, front
+    if len(ranked) < 2 or ranked[1][1] < max(8, ranked[0][1] * 0.04):
+        back = front
+    return front, back
 
 
 def sample_face_colours(folder_png: Path) -> tuple[tuple[int, int, int], tuple[int, int, int]]:
     image = Image.open(folder_png).convert("RGBA")
-    counts: dict[tuple[int, int, int], int] = {}
-    for r, g, b, a in image.getdata():
-        if a < 200:
-            continue
-        h, s, v = rgb_to_hsv((r, g, b))
-        if s < 0.10 or h < 0.18 or h > 0.47 or (0.12 <= h <= 0.20 and s >= 0.40 and v >= 0.45):
-            continue
-        counts[(r, g, b)] = counts.get((r, g, b), 0) + 1
-    if not counts:
+    rgba = np.array(image)
+    rgb = rgba[..., :3]
+    alpha = rgba[..., 3]
+    h, s, v = rgb_array_to_hsv(rgb)
+    mask = (alpha >= 200) & (s >= 0.10) & (h >= 0.18) & (h <= 0.47) & ~is_yellow_emblem(h, s, v)
+    front, back = sample_face_colours_from_mask(rgb, mask)
+    if front is None or back is None:
         return SRC_FRONT, SRC_BACK
-    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
-    front = ranked[0][0]
-    back = ranked[1][0] if len(ranked) > 1 else SRC_BACK
-    # The darker of the two dominant paints is the back face.
-    if rgb_to_hsv(front)[2] < rgb_to_hsv(back)[2]:
-        front, back = back, front
     return front, back
 
 
@@ -287,6 +352,8 @@ def recolor_places(
     src_back: tuple[int, int, int],
     dst_front: tuple[int, int, int],
     dst_back: tuple[int, int, int],
+    dst_paper: tuple[int, int, int] = SRC_PAPER,
+    dst_emblem: tuple[int, int, int] = SRC_EMBLEM,
 ) -> int:
     changed = 0
     for size in PLACE_SIZES:
@@ -314,7 +381,9 @@ def recolor_places(
                         green += 1
                 if yellow > green:
                     continue
-            recoloured = recolor_image(image, src_front, src_back, dst_front, dst_back)
+            recoloured = recolor_image(
+                image, src_front, src_back, dst_front, dst_back, dst_paper, dst_emblem
+            )
             recoloured.save(path)
             changed += 1
     return changed
@@ -329,7 +398,16 @@ def update_icon_cache(theme_dir: Path) -> None:
         subprocess.run([tool, "-f", "-t", str(theme_dir)], check=False)
 
 
-def build_theme(color: tuple[int, int, int], name: str, output: Path | None = None) -> Path:
+def build_theme(
+    name: str,
+    output: Path | None = None,
+    color: tuple[int, int, int] | None = None,
+    front: tuple[int, int, int] | None = None,
+    back: tuple[int, int, int] | None = None,
+    paper: tuple[int, int, int] | None = None,
+    emblem: tuple[int, int, int] | None = None,
+    boost: bool = True,
+) -> Path:
     src_places = SOURCE_THEME / "places"
     if not src_places.is_dir():
         raise SystemExit(f"Mint-Z places directory not found: {src_places}")
@@ -338,26 +416,46 @@ def build_theme(color: tuple[int, int, int], name: str, output: Path | None = No
     dest.mkdir(parents=True, exist_ok=True)
 
     src_front, src_back = sample_face_colours(src_places / "48" / "folder.png")
-    dst_back = boost_saturation(color)
-    dst_front = derive_front(dst_back)
+    if front is not None and back is not None:
+        dst_front, dst_back = front, back
+    elif color is not None:
+        dst_back = boost_saturation(color) if boost else color
+        dst_front = derive_front(dst_back)
+    else:
+        raise SystemExit("provide --front and --back, or --color")
+
+    dst_paper = paper if paper is not None else SRC_PAPER
+    dst_emblem = emblem if emblem is not None else SRC_EMBLEM
 
     copy_places(src_places, dest / "places")
-    changed = recolor_places(dest / "places", src_front, src_back, dst_front, dst_back)
+    changed = recolor_places(
+        dest / "places", src_front, src_back, dst_front, dst_back, dst_paper, dst_emblem
+    )
     write_index_theme(dest / "index.theme", name)
     update_icon_cache(dest)
 
     print(f"Wrote {dest}")
     print(f"  back  #{dst_back[0]:02x}{dst_back[1]:02x}{dst_back[2]:02x}")
     print(f"  front #{dst_front[0]:02x}{dst_front[1]:02x}{dst_front[2]:02x}")
+    print(f"  paper #{dst_paper[0]:02x}{dst_paper[1]:02x}{dst_paper[2]:02x}")
+    print(f"  emblem #{dst_emblem[0]:02x}{dst_emblem[1]:02x}{dst_emblem[2]:02x}")
     print(f"  recoloured {changed} place icons")
     return dest
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Generate a Mint-Z colour icon theme. --color is the darker back-folder colour."
+        description=(
+            "Generate a Mint-Z colour icon theme. Use --front and --back for "
+            "independent folder faces, or --color for the darker back-folder colour. "
+            "--paper and --emblem set the interior sheet and engraved glyph."
+        )
     )
-    parser.add_argument("--color", required=True, type=parse_hex, help="Darker/back-folder colour as hex, e.g. '#000000'")
+    parser.add_argument("--color", type=parse_hex, help="Darker/back-folder colour as hex, e.g. '#000000'")
+    parser.add_argument("--front", "--folder", dest="front", type=parse_hex, help="Front-folder colour as hex, e.g. '#b8d8eb'")
+    parser.add_argument("--back", "--backfolder", dest="back", type=parse_hex, help="Back-folder colour as hex, e.g. '#004988'")
+    parser.add_argument("--paper", type=parse_hex, help="Interior paper colour as hex, e.g. '#ff7446'")
+    parser.add_argument("--emblem", type=parse_hex, help="Folder emblem colour as hex, e.g. '#4a4a4a'")
     parser.add_argument("--name", required=True, help="Theme name, e.g. 'Mint-Z-Black'")
     parser.add_argument(
         "--output",
@@ -365,10 +463,30 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Optional output directory. Defaults to ~/.local/share/icons/<name>",
     )
+    parser.add_argument(
+        "--no-boost",
+        action="store_true",
+        help="Keep --color as given instead of boosting saturation",
+    )
     args = parser.parse_args(argv)
     if "/" in args.name or args.name in {".", ".."}:
         parser.error("--name must be a theme directory name, not a path")
-    build_theme(args.color, args.name, args.output)
+    if (args.front is None) != (args.back is None):
+        parser.error("--front and --back must be given together")
+    if args.front is None and args.color is None:
+        parser.error("provide --front and --back, or --color")
+    if args.front is not None and args.color is not None:
+        parser.error("use either --front/--back or --color, not both")
+    build_theme(
+        args.name,
+        args.output,
+        color=args.color,
+        front=args.front,
+        back=args.back,
+        paper=args.paper,
+        emblem=args.emblem,
+        boost=not args.no_boost,
+    )
     return 0
 
 

@@ -12,7 +12,7 @@ fi
 readonly SRC_DIR="$(cd "$(dirname "$0")" && pwd)"
 readonly THEME_SRC="${SRC_DIR}/src/Mint-Z"
 
-readonly COLOR_VARIANTS=("standard" "aqua" "cyan")
+readonly COLOR_VARIANTS=("default" "aqua" "blue" "cyan" "grey" "navy" "orange" "pink" "purple" "red" "sand" "teal" "yaru")
 INHERIT_MINT_Y="false"
 
 export c_default="\033[0m"
@@ -32,10 +32,10 @@ prompt() {
 
 usage() {
   cat << EOF
-Usage: $0 [OPTION] | [COLOR VARIANTS]...
+Usage: $0 [OPTION]...
 
 OPTIONS:
-  -a            Install all colour folder versions
+  -c COLOR      Install a colour variant: default, all, or a colour name
   -d DIR        Specify theme destination directory (Default: ${DEST_DIR})
   -n NAME       Specify theme name (Default: Mint-Z)
   -m            Inherit Mint-Y and install only Mint-Z artwork
@@ -43,11 +43,22 @@ OPTIONS:
   -h            Show this help
 
 COLOR VARIANTS:
-  standard      Standard colour folder version
+  default       Standard green folder version
   aqua          Aqua colour folder version
+  blue          Blue colour folder version
   cyan          Cyan colour folder version
+  grey          Grey colour folder version
+  navy          Navy colour folder version
+  orange        Orange colour folder version
+  pink          Pink colour folder version
+  purple        Purple colour folder version
+  red           Red colour folder version
+  sand          Sand colour folder version
+  teal          Teal colour folder version
+  yaru          Yaru colour folder version
+  all           Every colour variant, including default
 
-By default, only the standard one is selected.
+By default, only the default one is selected.
 The default install copies Mint-Y icons into the theme so it can stand alone.
 Use -m on Linux Mint, where Mint-Y is already installed.
 
@@ -57,7 +68,7 @@ EOF
 
 theme_name_for() {
   local color="$1"
-  if [[ "${color}" == "standard" ]]; then
+  if [[ "${color}" == "default" ]]; then
     echo "${NAME}"
   else
     echo "${NAME}-${color^}"
@@ -66,7 +77,7 @@ theme_name_for() {
 
 source_dir_for() {
   local color="$1"
-  if [[ "${color}" == "standard" ]]; then
+  if [[ "${color}" == "default" ]]; then
     echo "${THEME_SRC}/Mint-Z"
   else
     echo "${THEME_SRC}/Mint-Z-${color^}"
@@ -87,7 +98,7 @@ rewrite_index() {
 
   sed -i "s/^Name=.*/Name=${theme_name}/" "${index}"
 
-  if [[ "${color}" == "standard" ]]; then
+  if [[ "${color}" == "default" ]]; then
     inherits="Mint-Y,Adwaita,gnome,hicolor"
   else
     local mint_y_variant="Mint-Y-${color^}"
@@ -135,7 +146,7 @@ install_theme() {
 
   prompt -i "Installing '${theme_name}'..."
 
-  if [[ "${color}" == "standard" ]]; then
+  if [[ "${color}" == "default" ]]; then
     copy_tree "${src}" "${theme_dir}"
   else
     # Build a complete theme so colour variants work without Mint-Z installed.
@@ -200,7 +211,7 @@ strip_mint_y_copies() {
   }
 
   mint_y_places="${mint_y}"
-  if [[ "${color}" != "standard" ]]; then
+  if [[ "${color}" != "default" ]]; then
     mint_y_variant="Mint-Y-${color^}"
     if mint_y_places="$(find_icon_theme "${mint_y_variant}")"; then
       :
@@ -252,8 +263,24 @@ colors=()
 uninstall="false"
 
 while [[ $# -gt 0 ]]; do
-  if [[ "$1" == "-a" ]]; then
-    colors=("${COLOR_VARIANTS[@]}")
+  if [[ "$1" == "-c" ]]; then
+    if [[ $# -lt 2 ]]; then
+      prompt -e "ERROR: -c requires a colour variant."
+      prompt -w "Try '$0 -h' for more information."
+      exit 1
+    fi
+    if [[ "$2" == "all" ]]; then
+      colors=("${COLOR_VARIANTS[@]}")
+    elif [[ " ${COLOR_VARIANTS[*]} " == *" $2 "* ]]; then
+      if [[ " ${colors[*]} " != *" $2 "* ]]; then
+        colors+=("$2")
+      fi
+    else
+      prompt -e "ERROR: Unrecognized colour variant '$2'."
+      prompt -w "Try '$0 -h' for more information."
+      exit 1
+    fi
+    shift
   elif [[ "$1" == "-d" ]]; then
     DEST_DIR="$2"
     shift
@@ -267,8 +294,6 @@ while [[ $# -gt 0 ]]; do
   elif [[ "$1" == "-h" ]]; then
     usage
     exit 0
-  elif [[ " ${COLOR_VARIANTS[*]} " == *" $1 "* ]] && [[ " ${colors[*]} " != *" $1 "* ]]; then
-    colors+=("$1")
   else
     prompt -e "ERROR: Unrecognized installation option '$1'."
     prompt -w "Try '$0 -h' for more information."
@@ -286,7 +311,7 @@ if [[ "${uninstall}" == "true" ]]; then
     uninstall_theme "${color}"
   done
 else
-  for color in "${colors[@]:-standard}"; do
+  for color in "${colors[@]:-default}"; do
     install_theme "${color}"
   done
 fi
