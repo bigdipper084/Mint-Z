@@ -114,6 +114,79 @@ def is_yellow_emblem(h: np.ndarray, s: np.ndarray, v: np.ndarray) -> np.ndarray:
     return (h >= 0.12) & (h <= 0.20) & (s >= 0.40) & (v >= 0.45)
 
 
+def dilate_mask(mask: np.ndarray, radius: int = 1) -> np.ndarray:
+    if radius <= 0 or not mask.any():
+        return mask.copy()
+    height, width = mask.shape
+    out = mask.copy()
+    ys, xs = np.where(mask)
+    for dy in range(-radius, radius + 1):
+        for dx in range(-radius, radius + 1):
+            yy = ys + dy
+            xx = xs + dx
+            valid = (yy >= 0) & (yy < height) & (xx >= 0) & (xx < width)
+            out[yy[valid], xx[valid]] = True
+    return out
+
+
+def rgb_dist_and_mix(
+    rgb: np.ndarray,
+    src_a: tuple[int, int, int],
+    src_b: tuple[int, int, int],
+) -> tuple[np.ndarray, np.ndarray]:
+    pixels = rgb.astype(np.float32)
+    start = np.array(src_a, dtype=np.float32)
+    end = np.array(src_b, dtype=np.float32)
+    delta = end - start
+    mix = np.clip(
+        ((pixels - start) * delta).sum(axis=-1) / max(float(np.dot(delta, delta)), 1e-6),
+        0.0,
+        1.0,
+    )
+    projected = start + mix[..., None] * delta
+    dist = np.linalg.norm(pixels - projected, axis=-1)
+    return dist, mix
+
+
+def folder_emblem_mask(
+    rgb: np.ndarray,
+    alpha: np.ndarray,
+    grow: bool = True,
+) -> tuple[np.ndarray, tuple[int, int, int] | None, np.ndarray | None]:
+    """Return emblem pixels, including anti-aliased blends with the folder face."""
+    h, s, v = rgb_array_to_hsv(rgb)
+    opaque = alpha >= 96
+    paper = opaque & (s < 0.14) & (v > 0.55)
+    yellow = is_yellow_emblem(h, s, v)
+    core = (
+        opaque
+        & ~paper
+        & (v < 0.50)
+        & (h >= 0.18)
+        & (h <= 0.36)
+        & (s >= 0.30)
+        & ~yellow
+    )
+    if int(core.sum()) < 4:
+        empty = np.zeros(alpha.shape, dtype=bool)
+        return empty, None, None
+
+    paint = (alpha >= 200) & (s >= 0.10) & (h >= 0.18) & (h <= 0.47) & ~yellow & ~paper & ~core
+    src_front, _src_back = sample_face_colours_from_mask(rgb, paint)
+    if src_front is None:
+        src_front = SRC_FRONT
+    dist, mix = rgb_dist_and_mix(rgb, SRC_EMBLEM, src_front)
+    mask = core.copy()
+    if grow:
+        for _ in range(4):
+            candidates = dilate_mask(mask, 1) & ~mask & opaque & ~paper & ~yellow
+            added = candidates & (dist < 18.0) & (mix < 0.985)
+            if not added.any():
+                break
+            mask |= added
+    return mask, src_front, mix
+
+
 def rgb_array_to_hsv(rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     arr = rgb.astype(np.float32) / 255.0
     r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
@@ -169,6 +242,7 @@ def recolor_image(
     dst_back: tuple[int, int, int],
     dst_paper: tuple[int, int, int] = SRC_PAPER,
     dst_emblem: tuple[int, int, int] = SRC_EMBLEM,
+    grow_emblem: bool = True,
 ) -> Image.Image:
     rgba = np.array(image.convert("RGBA"))
     rgb = rgba[..., :3]
@@ -176,15 +250,7 @@ def recolor_image(
     h, s, v = rgb_array_to_hsv(rgb)
     opaque = alpha >= 8
     paper = opaque & (s < 0.14) & (v > 0.55)
-    emblem = (
-        opaque
-        & ~paper
-        & (v < 0.50)
-        & (h >= 0.18)
-        & (h <= 0.36)
-        & (s >= 0.30)
-        & ~is_yellow_emblem(h, s, v)
-    )
+    emblem, sampled_emblem_front, emblem_mix = folder_emblem_mask(rgb, alpha, grow=grow_emblem)
     paint = (
         opaque
         & (s >= 0.10)
@@ -198,6 +264,8 @@ def recolor_image(
     sampled_front, sampled_back = sample_face_colours_from_mask(rgb, paint & (alpha >= 200))
     if sampled_front is not None:
         src_front, src_back = sampled_front, sampled_back
+    elif sampled_emblem_front is not None:
+        src_front = sampled_emblem_front
 
     fh, fs, fv = rgb_to_hsv(src_front)
     bh, bs, bv = rgb_to_hsv(src_back)
@@ -243,14 +311,14 @@ def recolor_image(
         scale = rgb[paper].astype(np.float32) / src
         out[..., :3][paper] = np.clip(np.rint(dst * scale), 0, 255).astype(np.uint8)
 
-    if emblem.any():
-        src_e_v = rgb_to_hsv(SRC_EMBLEM)[2]
-        span = max(fv - src_e_v, 1e-6)
-        mix = np.clip((v - src_e_v) / span, 0.0, 1.0)
+    if emblem.any() and emblem_mix is not None:
         dest_e = np.array(dst_emblem, dtype=np.float32)
         dest_f = np.array(dst_front, dtype=np.float32)
-        blended = np.rint(dest_e * (1.0 - mix[..., None]) + dest_f * mix[..., None]).astype(np.uint8)
+        blended = np.rint(
+            dest_e * (1.0 - emblem_mix[..., None]) + dest_f * emblem_mix[..., None]
+        ).astype(np.uint8)
         out[..., :3][emblem] = blended[emblem]
+        out[..., 3][emblem] = alpha[emblem]
     return Image.fromarray(out, "RGBA")
 
 
@@ -287,13 +355,78 @@ def sample_face_colours(folder_png: Path) -> tuple[tuple[int, int, int], tuple[i
 
 
 def mint_y_parent(name: str) -> str | None:
-    if not name.startswith("Mint-Z-"):
+    if name == "Mint-Z":
+        candidate = "Mint-Y"
+    elif name.startswith("Mint-Z-"):
+        candidate = "Mint-Y-" + name[len("Mint-Z-") :]
+    else:
         return None
-    candidate = "Mint-Y-" + name[len("Mint-Z-") :]
     for root in (Path("/usr/share/icons"), INSTALL_ROOT, Path.home() / ".icons"):
         if (root / candidate / "index.theme").is_file():
             return candidate
     return None
+
+
+def find_icon_theme_dir(name: str) -> Path | None:
+    for root in (Path("/usr/share/icons"), INSTALL_ROOT, Path.home() / ".icons"):
+        candidate = root / name
+        if (candidate / "index.theme").is_file() or (candidate / "places").is_dir():
+            return candidate
+    return None
+
+
+def colours_close(
+    left: tuple[int, int, int],
+    right: tuple[int, int, int],
+    tolerance: int = 2,
+) -> bool:
+    return all(abs(a - b) <= tolerance for a, b in zip(left, right))
+
+
+def mint_y_folder_colours(places_dir: Path) -> tuple[tuple[int, int, int], tuple[int, int, int]] | None:
+    folder = places_dir / "48" / "folder.png"
+    if not folder.is_file():
+        return None
+    image = Image.open(folder).convert("RGBA")
+    rgba = np.array(image)
+    mask = rgba[..., 3] >= 200
+    counts: dict[tuple[int, int, int], int] = {}
+    for pixel in rgba[..., :3][mask]:
+        key = (int(pixel[0]), int(pixel[1]), int(pixel[2]))
+        counts[key] = counts.get(key, 0) + 1
+    if len(counts) < 2:
+        return None
+    ranked = sorted(counts.items(), key=lambda item: item[1], reverse=True)
+    # The front face is the dominant folder colour. Yaru's maroon back is lighter
+    # than the grey front, so value alone cannot identify the faces.
+    return ranked[0][0], ranked[1][0]
+
+
+def resolve_icon_path(path: Path) -> Path | None:
+    if path.is_symlink():
+        target = path.parent / Path(path.readlink()).name
+        if target.is_file():
+            return target
+        resolved = path.resolve()
+        return resolved if resolved.is_file() else None
+    return path if path.is_file() else None
+
+
+def transplant_mint_y_emblem(
+    recoloured: Image.Image,
+    source_image: Image.Image,
+    mint_y_image: Image.Image,
+) -> Image.Image:
+    source = np.array(source_image.convert("RGBA"))
+    dest = np.array(recoloured.convert("RGBA"))
+    donor = np.array(mint_y_image.convert("RGBA"))
+    if source.shape != dest.shape or donor.shape != dest.shape:
+        return recoloured
+    mask, _src_front, _mix = folder_emblem_mask(source[..., :3], source[..., 3], grow=True)
+    if not mask.any():
+        return recoloured
+    dest[mask] = donor[mask]
+    return Image.fromarray(dest, "RGBA")
 
 
 def write_index_theme(dest: Path, name: str) -> None:
@@ -354,6 +487,7 @@ def recolor_places(
     dst_back: tuple[int, int, int],
     dst_paper: tuple[int, int, int] = SRC_PAPER,
     dst_emblem: tuple[int, int, int] = SRC_EMBLEM,
+    mint_y_places: Path | None = None,
 ) -> int:
     changed = 0
     for size in PLACE_SIZES:
@@ -381,9 +515,23 @@ def recolor_places(
                         green += 1
                 if yellow > green:
                     continue
+            desktop = path.name == "user-desktop.png"
             recoloured = recolor_image(
-                image, src_front, src_back, dst_front, dst_back, dst_paper, dst_emblem
+                image,
+                src_front,
+                src_back,
+                dst_front,
+                dst_back,
+                dst_paper,
+                dst_emblem,
+                grow_emblem=not desktop,
             )
+            if mint_y_places is not None and not desktop:
+                mint_y_path = resolve_icon_path(mint_y_places / size / path.name)
+                if mint_y_path is not None:
+                    recoloured = transplant_mint_y_emblem(
+                        recoloured, image, Image.open(mint_y_path)
+                    )
             recoloured.save(path)
             changed += 1
     return changed
@@ -428,8 +576,29 @@ def build_theme(
     dst_emblem = emblem if emblem is not None else SRC_EMBLEM
 
     copy_places(src_places, dest / "places")
+    mint_y_places = None
+    parent = mint_y_parent(name)
+    if parent:
+        theme_dir = find_icon_theme_dir(parent)
+        if theme_dir is not None and (theme_dir / "places").is_dir():
+            sampled = mint_y_folder_colours(theme_dir / "places")
+            if sampled is not None:
+                sampled_pair = {sampled[0], sampled[1]}
+                dest_pair_match = (
+                    any(colours_close(sampled[0], colour) for colour in (dst_front, dst_back))
+                    and any(colours_close(sampled[1], colour) for colour in (dst_front, dst_back))
+                )
+                if dest_pair_match and len(sampled_pair) >= 1:
+                    mint_y_places = theme_dir / "places"
     changed = recolor_places(
-        dest / "places", src_front, src_back, dst_front, dst_back, dst_paper, dst_emblem
+        dest / "places",
+        src_front,
+        src_back,
+        dst_front,
+        dst_back,
+        dst_paper,
+        dst_emblem,
+        mint_y_places=mint_y_places,
     )
     write_index_theme(dest / "index.theme", name)
     update_icon_cache(dest)
