@@ -232,30 +232,51 @@ mint_y = Path(sys.argv[2])
 mint_y_places = Path(sys.argv[3])
 KEEP = {"index.theme", "icon-theme.cache"}
 
-def same(path: Path, other: Path) -> bool:
-    if not (other.exists() or other.is_symlink()):
-        return False
-    if path.is_symlink() or other.is_symlink():
-        return path.is_symlink() and other.is_symlink() and os.readlink(path) == os.readlink(other)
-    if path.is_file() and other.is_file():
-        return filecmp.cmp(path, other, shallow=False)
-    return False
+def resolved_file(path: Path):
+    if not (path.exists() or path.is_symlink()):
+        return None
+    try:
+        target = path.resolve(strict=True)
+    except (FileNotFoundError, RuntimeError, OSError):
+        return None
+    return target if target.is_file() else None
 
+def same(path: Path, other: Path) -> bool:
+    # Compare resolved icon bytes. Alias symlinks such as
+    # org.gnome.Terminal.png -> utilities-terminal.png must stay when the
+    # Mint-Z target differs from Mint-Y, even if both themes use the same
+    # symlink text.
+    left = resolved_file(path)
+    right = resolved_file(other)
+    if left is None or right is None:
+        return False
+    return filecmp.cmp(left, right, shallow=False)
+
+# Decide what to drop before unlinking anything, so alias targets are still
+# present while their resolved contents are compared.
+to_remove = []
+dirs = []
 for dirpath, dirnames, filenames in os.walk(theme, topdown=False):
+    current = Path(dirpath)
+    if current != theme:
+        dirs.append(current)
     for name in filenames:
-        path = Path(dirpath) / name
+        path = current / name
         rel = path.relative_to(theme)
         if rel.as_posix() in KEEP:
             continue
         base = mint_y_places if rel.parts and rel.parts[0] == "places" else mint_y
         if same(path, base / rel):
-            path.unlink()
-    current = Path(dirpath)
-    if current != theme:
-        try:
-            current.rmdir()
-        except OSError:
-            pass
+            to_remove.append(path)
+
+for path in to_remove:
+    path.unlink()
+
+for current in dirs:
+    try:
+        current.rmdir()
+    except OSError:
+        pass
 PY
 }
 
